@@ -7,7 +7,7 @@
 // Invocation 2->3 does happens-before
 // Invocation 3 does a bulk vis op with device scope
 // Invocation 4 does a bulk vis op with workgroup scope
-// The happens-before is sufficient even though it uses different
+// The happens-before is insufficient because it uses different
 // storage class semantics.
 NEWWG
 NEWSG
@@ -32,7 +32,7 @@ NEWSG
 NEWTHREAD
 ld.atom.acq.scopewg.sc0.semsc0.semvis w = 1
 ld.nonpriv.sc0 x
-SATISFIABLE consistent[X] && #dr=0
-NOSOLUTION consistent[X] && #dr>0
+NOSOLUTION consistent[X] && #dr=0
+SATISFIABLE consistent[X] && #dr>0
 NOSOLUTION NOCHAINS consistent[X] && #dr=0
 SATISFIABLE NOCHAINS consistent[X] && #dr>0

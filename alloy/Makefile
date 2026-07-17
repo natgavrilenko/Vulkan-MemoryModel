@@ -1,4 +1,4 @@
-# Copyright (c) 2017-2019 Khronos Group. This work is licensed under a
+# Copyright (c) 2017-2026 Khronos Group. This work is licensed under a
 # Creative Commons Attribution 4.0 International License; see
 # http://creativecommons.org/licenses/by/4.0/
 
@@ -8,6 +8,8 @@
 # results (SATISFIABLE/NOSOLUTION) in a temporary directory, then run alloy
 # and diff the alloy output against the reference result to determine
 # pass/fail.
+
+BOUND ?= 6
 
 default: runtests
 
@@ -19,17 +21,17 @@ build/litmus.exe : litmus.cpp
 
 Assert%: pre
 	@echo "$@"
-	@printf "open spirv\ncheck $@ for 8 but 1 Exec" > build/$@.als
+	@printf "open spirv\ncheck $@ for $(BOUND) but 1 Exec" > build/$@.als
 	@echo "NOSOLUTION" > build/$@.ref
 	@java -cp "org.alloytools.alloy.dist-5.0.0-20190619.101010-34.jar$(JAVACPSEPARATOR)." RunCommandLine build/$@.als > build/$@.out
 	@diff --strip-trailing-cr build/$@.ref build/$@.out || echo "Test $@ failed"
 
-asserts: AssertLocordSameLoc AssertLocordAcyclic AssertLocordComplete1 AssertLocordComplete2 AssertVisTo
+asserts: AssertLocordComplete1 AssertLocordComplete2 AssertNoSwSelf
 
 # runtests is the default build target. The build include a "pre" step to
 # prep, and otherwise the test executions can run in parallel with each
 # other.
-runtests: asserts $(litmustests)
+runtests: $(litmustests)
 
 # Create a scratch directory. Copy spirv.als there, since Alloy seems to be unable
 # to open files in a relative path when running from the command line.

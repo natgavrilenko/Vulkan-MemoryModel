@@ -3,8 +3,8 @@
 // http://creativecommons.org/licenses/by/4.0/
 
 // There's a WaR hazard between an atomic load and a non-atomic store.
-// This test exercises that using only semsc0 is sufficient to synchronize
-// them, because the atomic also has semsc0 in its semantics.
+// This test exercises that using only semsc0 is insufficient to synchronize
+// them, because the load from x has sc1 storage class.
 NEWWG
 NEWSG
 NEWTHREAD
@@ -15,5 +15,5 @@ NEWTHREAD
 ld.atom.acq.scopewg.sc0.semsc0 y = 1
 st.av.scopedev.sc0 z = 1
 SLOC x z
-SATISFIABLE consistent[X] && #dr=0
-NOSOLUTION consistent[X] && #dr>0
+NOSOLUTION consistent[X] && #dr=0
+SATISFIABLE consistent[X] && #dr>0

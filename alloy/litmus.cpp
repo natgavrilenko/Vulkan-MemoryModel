@@ -51,8 +51,10 @@
 // "rel" - release semantics (can use both acq and rel with membar/cbar)
 // "sc0" - storage class 0
 // "sc1" - storage class 1
+// "sc2" - storage class 2
 // "semsc0" - storage class 0 in semantics
 // "semsc1" - storage class 1 in semantics
+// "semsc2" - storage class 2 in semantics
 // "scopesg" - Subgroup scope (for atomics/barriers)
 // "scopewg" - Workgroup scope (for atomics/barriers)
 // "scopeqf" - QueueFamily scope (for atomics/barriers)
@@ -62,9 +64,7 @@
 // "visdevice" - device domain visibility operation
 // "semav" - availability operation specified in memory semantics
 // "semvis" - visibility operation specified in memory semantics
-// "av" - per-instruction availability operation
-// "vis" - per-instruction visibility operation
-// "nonpriv" - obeys inter-thread ordering (default for av/vis, must be set for noncoherent)
+// "nonpriv" - obeys inter-thread ordering (must be set for noncoherent)
 //
 // There is limited validation of the input. See InstructionState::warn.
 // For example, it checks some basic rules like "all atomics and barriers
@@ -129,7 +129,7 @@ public:
 
     InstructionState() : loadStore(100), threads(100) {}
 
-    set<int> W, R, F, A, ACQ, REL, SC0, SC1, SEMSC0, SEMSC1, SCOPESG, SCOPEWG, SCOPEQF, SCOPEDEV, CBAR, AVDEVICE, VISDEVICE, SEMAV, SEMVIS, AV, VIS, NONPRIV;
+    set<int> W, R, F, A, ACQ, REL, SC0, SC1, SC2, SEMSC0, SEMSC1, SEMSC2, SCOPESG, SCOPEWG, SCOPEQF, SCOPEDEV, CBAR, AVDEVICE, VISDEVICE, SEMAV, SEMVIS, NONPRIV;
 
     vector<LoadStore> loadStore;
 
@@ -164,8 +164,10 @@ public:
         CASE(REL, "rel")
         CASE(SC0, "sc0")
         CASE(SC1, "sc1")
+        CASE(SC2, "sc2")
         CASE(SEMSC0, "semsc0")
         CASE(SEMSC1, "semsc1")
+        CASE(SEMSC2, "semsc2")
         CASE(SCOPESG, "scopesg")
         CASE(SCOPEWG, "scopewg")
         CASE(SCOPEQF, "scopeqf")
@@ -179,8 +181,6 @@ public:
         CASE(VISDEVICE, "visdevice")
         CASE(SEMAV, "semav")
         CASE(SEMVIS, "semvis")
-        CASE(AV, "av")
-        CASE(VIS, "vis")
         CASE(NONPRIV, "nonpriv")
 #undef CASE
 
@@ -189,20 +189,14 @@ public:
             CBAR.find(instnum) != CBAR.end()) {
             F.insert(instnum);
         }
-        // Atomics implicitly have AV/VIS ops
-        if (A.find(instnum) != A.end()) {
-            if (W.find(instnum) != W.end()) {
-                AV.insert(instnum);
+        // Scoped memory accesses are implicitly non-private
+        if (R.find(instnum) != R.end() || W.find(instnum) != W.end()) {
+            if (SCOPESG.find(instnum) != SCOPESG.end() ||
+                SCOPEWG.find(instnum) != SCOPEWG.end() ||
+                SCOPEQF.find(instnum) != SCOPEQF.end() ||
+                SCOPEDEV.find(instnum) != SCOPEDEV.end()) {
+                NONPRIV.insert(instnum);
             }
-            if (R.find(instnum) != R.end()) {
-                VIS.insert(instnum);
-            }
-        }
-        // AV, VIS, and atomics are all implicitly nonpriv
-        if (AV.find(instnum) != AV.end() ||
-            VIS.find(instnum) != VIS.end() ||
-            A.find(instnum) != A.end()) {
-            NONPRIV.insert(instnum);
         }
     }
 
@@ -236,8 +230,10 @@ public:
         CASE(REL)
         CASE(SC0)
         CASE(SC1)
+        CASE(SC2)
         CASE(SEMSC0)
         CASE(SEMSC1)
+        CASE(SEMSC2)
         CASE(SCOPESG)
         CASE(SCOPEWG)
         CASE(SCOPEQF)
@@ -247,8 +243,6 @@ public:
         CASE(VISDEVICE)
         CASE(SEMAV)
         CASE(SEMVIS)
-        CASE(AV)
-        CASE(VIS)
         CASE(NONPRIV)
 #undef CASE
     }
@@ -257,18 +251,17 @@ public:
     {
         if ((A.find(instnum) != A.end() ||
              F.find(instnum) != F.end() ||
-             CBAR.find(instnum) != CBAR.end() ||
-             AV.find(instnum) != AV.end() ||
-             VIS.find(instnum) != VIS.end()) &&
+             CBAR.find(instnum) != CBAR.end()) &&
             (SCOPESG.find(instnum) == SCOPESG.end() &&
              SCOPEWG.find(instnum) == SCOPEWG.end() &&
              SCOPEQF.find(instnum) == SCOPEQF.end() &&
              SCOPEDEV.find(instnum) == SCOPEDEV.end())) {
-            fprintf(stderr, "WARNING: atomic or barrier or av/vis without scope\n");
+            fprintf(stderr, "WARNING: atomic or barrier without scope\n");
         }
         if (R.find(instnum) != R.end() ||
             W.find(instnum) != W.end()) {
-            if (SC0.find(instnum) == SC0.end() && SC1.find(instnum) == SC1.end()) {
+            if (SC0.find(instnum) == SC0.end() && SC1.find(instnum) == SC1.end() &&
+                SC2.find(instnum) == SC2.end()) {
                 fprintf(stderr, "WARNING: read or write without storage class\n");
             }
             if (loadStore[instnum].var == "") {
@@ -289,9 +282,10 @@ public:
              W.find(instnum) == W.end())) {
             fprintf(stderr, "WARNING: second value requires RMW atomic\n");
         }
-        if ((SEMSC0.find(instnum) != SEMSC0.end() || SEMSC1.find(instnum) != SEMSC1.end()) &&
+        if ((SEMSC0.find(instnum) != SEMSC0.end() || SEMSC1.find(instnum) != SEMSC1.end() ||
+             SEMSC2.find(instnum) != SEMSC2.end()) &&
             !(ACQ.find(instnum) != ACQ.end() || REL.find(instnum) != REL.end())) {
-            fprintf(stderr, "WARNING: ACQ+REL = SEMSC0+SEMSC1\n");
+            fprintf(stderr, "WARNING: ACQ+REL = SEMSC0+SEMSC1+SEMSC2\n");
         }
         if (SEMAV.find(instnum) != SEMAV.end() && REL.find(instnum) == REL.end()) {
             fprintf(stderr, "WARNING: SEMAV in REL\n");
@@ -316,7 +310,7 @@ void sequenceInSuffix(stringstream &o, int a, int b, bool allB, string suffix)
             o << "+";
         }
     }
-    
+
     o << suffix << "\n";
 }
 
@@ -656,7 +650,7 @@ int main(int argc, char *argv[])
         outals << "  #Exec = 1\n";
         outals << "  #E = " << numEvents << "\n";
         outals << "  some disj ";
-    
+
         for (int i = 0; i < numEvents; ++i) {
             outals << "E" << i;
             if (i != numEvents-1) {
