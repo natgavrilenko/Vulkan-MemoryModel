@@ -58,8 +58,9 @@ sig Exec {
   EV : set E, // everything
   W, R, F : set E, // write, read, fence
   A, ACQ, REL: set E, // atomic, acquire, release
-  SC0, SC1 : set E, // storage classes 0 and 1
-  SEMSC0, SEMSC1, SEMSC01 : set E, // storage class semantics 0, 1, 0 and 1
+  SC0, SC1, SC2 : set E, // storage classes 0, 1, 2
+  SEMSC0, SEMSC1, SEMSC2 : set E, // storage class semantics 0, 1, 2
+  SEMSC01, SEMSC02, SEMSC12, SEMSC012 : set E, // storage class semantics 01, 02, 12, 012
   SCOPESG, SCOPEWG, SCOPEQF, SCOPEDEV : set E, // subgroup/workgroup/queuefamily/device scopes
   CBAR : set E, // control barrier
   RFINIT : set E, // reads that read-from the initial value
@@ -102,9 +103,8 @@ sig Exec {
   hypors : E->E, // hypothetical release sequence
   fr: E->E, // from-read
   sw: E->E, // synchronizes-with
-  ithbsemsc0 : E->E, // inter-thread-happens-before (templated by storage class mask)
-  ithbsemsc1 : E->E,
-  ithbsemsc01 : E->E,
+  ithbsemsc0, ithbsemsc1, ithbsemsc2 : E->E, // inter-thread-happens-before (templated by storage class mask)
+  ithbsemsc01, ithbsemsc02, ithbsemsc12, ithbsemsc012 : E->E,
   hb: E->E, // happens-before
   avsg: E->E, // chain of instructions producing subgroup availability
   avwg: E->E, // chain of instructions producing workgroup availability
@@ -165,9 +165,10 @@ sig Exec {
   // and with those operations on the same reference.
   // Note that this complexity exists in part because we don't split out implicit av/vis
   // ops as distinct instructions.
-  avvisinc = ((SC0+SC1)->AVDEVICE) + (VISDEVICE->(SC0+SC1)) +
+  avvisinc = ((SC0+SC1+SC2)->AVDEVICE) + (VISDEVICE->(SC0+SC1+SC2)) +
              (SC0->(SEMSC0&SEMAV)) + ((SEMSC0&SEMVIS)->SC0) +
              (SC1->(SEMSC1&SEMAV)) + ((SEMSC1&SEMVIS)->SC1) +
+             (SC2->(SEMSC2&SEMAV)) + ((SEMSC2&SEMVIS)->SC2) +
              (rai[stor[AV+VIS] . (sref & sloc)])
 
   // same thread is a subset of same subgroup which is a subset of same workgroup
@@ -245,7 +246,7 @@ sig Exec {
 
   // AV/VISDEVICE are not reads/writes, don't have storage classes, etc. They are
   // special operation invoked outside of a shader.
-  no (R+W+F+CBAR+AV+VIS+RFINIT+ACQ+REL+SC0+SC1+SEMSC0+SEMSC1)&(AVDEVICE+VISDEVICE)
+  no (R+W+F+CBAR+AV+VIS+RFINIT+ACQ+REL+SC0+SC1+SC2+SEMSC0+SEMSC1+SEMSC2)&(AVDEVICE+VISDEVICE)
   no AVDEVICE&VISDEVICE
 
   // scbarinst relates pairs of control barriers
@@ -264,14 +265,18 @@ sig Exec {
   no scbarinst & (REL -> (EV-REL))
   no scbarinst & (SEMSC0 -> (EV-SEMSC0))
   no scbarinst & (SEMSC1 -> (EV-SEMSC1))
+  no scbarinst & (SEMSC2 -> (EV-SEMSC2))
 
   // There is a unique storage class for each memory access.
-  SC0+SC1 = R+W
-  no SC0&SC1
+  SC0+SC1+SC2 = R+W
+  no SC0&SC1 + SC0&SC2 + SC1&SC2
 
   // All acquire/release ops have one or more semantics storage classes
-  ACQ+REL = SEMSC0+SEMSC1
+  ACQ+REL = SEMSC0+SEMSC1+SEMSC2
   SEMSC01 = SEMSC0&SEMSC1
+  SEMSC02 = SEMSC0&SEMSC2
+  SEMSC12 = SEMSC1&SEMSC2
+  SEMSC012 = SEMSC01&SEMSC2
 
   // All atomics and fences have a single scope
   A+F+CBAR in SCOPESG+SCOPEWG+SCOPEQF+SCOPEDEV
@@ -292,8 +297,8 @@ sig Exec {
   // mutually ordered atomics are to the same location and same reference and in scope
   mutordatom = (sloc & sref & (A -> A) & inscope) - iden
 
-  posctosem = po & ((SC0 -> SEMSC0) + (SC1 -> SEMSC1))
-  posemtosc = po & ((SEMSC0 -> SC0) + (SEMSC1 -> SC1))
+  posctosem = po & ((SC0 -> SEMSC0) + (SC1 -> SEMSC1) + (SC2 -> SEMSC2))
+  posemtosc = po & ((SEMSC0 -> SC0) + (SEMSC1 -> SC1) + (SEMSC2 -> SC2))
 
   // A's scoped modification order:
   // - must be a strict partial order
@@ -340,13 +345,33 @@ sig Exec {
                  (stor[SC1+SEMSC1]).po.(stor[REL&SEMSC1]) +
                  (stor[ACQ&SEMSC1]).po.(stor[SC1+SEMSC1]))
 
+  ithbsemsc2 = ^(ssw +
+                 (stor[SEMSC2]).sw.(stor[SEMSC2]) +
+                 (stor[SC2+SEMSC2]).po.(stor[REL&SEMSC2]) +
+                 (stor[ACQ&SEMSC2]).po.(stor[SC2+SEMSC2]))
+
   ithbsemsc01 = ^(ssw +
                   (stor[SEMSC01]).sw.(stor[SEMSC01]) +
                   (stor[SC0+SC1+SEMSC01]).po.(stor[REL&SEMSC01]) +
                   (stor[ACQ&SEMSC01]).po.(stor[SC0+SC1+SEMSC01]))
 
+  ithbsemsc02 = ^(ssw +
+                  (stor[SEMSC02]).sw.(stor[SEMSC02]) +
+                  (stor[SC0+SC2+SEMSC02]).po.(stor[REL&SEMSC02]) +
+                  (stor[ACQ&SEMSC02]).po.(stor[SC0+SC2+SEMSC02]))
+
+  ithbsemsc12 = ^(ssw +
+                  (stor[SEMSC12]).sw.(stor[SEMSC12]) +
+                  (stor[SC1+SC2+SEMSC12]).po.(stor[REL&SEMSC12]) +
+                  (stor[ACQ&SEMSC12]).po.(stor[SC1+SC2+SEMSC12]))
+
+  ithbsemsc012 = ^(ssw +
+                  (stor[SEMSC012]).sw.(stor[SEMSC012]) +
+                  (stor[SC0+SC1+SC2+SEMSC012]).po.(stor[REL&SEMSC012]) +
+                  (stor[ACQ&SEMSC012]).po.(stor[SC0+SC1+SC2+SEMSC012]))
+
   // happens-before = ithb<SC> or program order
-  hb = ithbsemsc0 + ithbsemsc1 + ithbsemsc01 + po
+  hb = ithbsemsc0 + ithbsemsc1 + ithbsemsc2 + ithbsemsc01 + ithbsemsc02 + ithbsemsc12 + ithbsemsc012 + po
 
   // Chains of instructions that produce the desired availability/visibility.
   // Example: An AVWG that happens before an AVSH in the same workgroup is
